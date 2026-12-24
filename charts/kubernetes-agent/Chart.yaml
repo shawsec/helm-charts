@@ -2,8 +2,8 @@ apiVersion: v2
 name: kubernetes-agent
 description: ShawSec Kubernetes agent. Read-only and outbound only; sends a cleaned snapshot of the cluster to ShawSec for security checks and image scanning.
 type: application
-version: 0.3.1
-appVersion: "0.3.1"
+version: 0.3.2
+appVersion: "0.3.2"
 home: https://shawsec.ai
 sources:
   - https://github.com/shawsec/helm-charts
