@@ -1,0 +1,38 @@
+{{- if and .Values.policies.enabled (.Capabilities.APIVersions.Has "admissionregistration.k8s.io/v1/ValidatingAdmissionPolicy") }}
+# The agent may create and change only the Kyverno policies it made (labelled managed-by shawsec-agent), and on
+# those only their mode: Kubernetes refuses any other policy write from the agent's service account.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ include "agent.fullname" . }}-policies
+  labels:
+    {{- include "agent.labels" . | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [policies.kyverno.io]
+        apiVersions: ["*"]
+        operations: [CREATE, UPDATE, DELETE]
+        resources: [validatingpolicies]
+  matchConditions:
+    - name: the-agent
+      expression: request.userInfo.username == "system:serviceaccount:{{ .Release.Namespace }}:{{ include "agent.fullname" . }}"
+  validations:
+    - expression: "request.operation != 'DELETE'"
+      message: The agent does not delete policies.
+    - expression: "has(object.metadata.labels) && 'app.kubernetes.io/managed-by' in object.metadata.labels && object.metadata.labels['app.kubernetes.io/managed-by'] == 'shawsec-agent'"
+      message: The agent may only write the policies it made.
+    - expression: "request.operation != 'UPDATE' || (has(oldObject.metadata.labels) && 'app.kubernetes.io/managed-by' in oldObject.metadata.labels && oldObject.metadata.labels['app.kubernetes.io/managed-by'] == 'shawsec-agent' && has(object.spec.matchConstraints) == has(oldObject.spec.matchConstraints) && (!has(object.spec.matchConstraints) || object.spec.matchConstraints == oldObject.spec.matchConstraints) && has(object.spec.validations) == has(oldObject.spec.validations) && (!has(object.spec.validations) || object.spec.validations == oldObject.spec.validations) && has(object.spec.matchConditions) == has(oldObject.spec.matchConditions) && (!has(object.spec.matchConditions) || object.spec.matchConditions == oldObject.spec.matchConditions))"
+      message: On its policies the agent changes only the mode.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ include "agent.fullname" . }}-policies
+  labels:
+    {{- include "agent.labels" . | nindent 4 }}
+spec:
+  policyName: {{ include "agent.fullname" . }}-policies
+  validationActions: [Deny]
+{{- end }}

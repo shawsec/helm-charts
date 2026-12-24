@@ -1,0 +1,6 @@
+{{- if and (not .Values.config.token) (not .Values.config.existingSecret) -}}
+{{- fail "Set config.token to the cluster's token from ShawSec (Assets > Kubernetes > Add cluster), or config.existingSecret to a Secret holding it under the key \"token\"." -}}
+{{- end -}}
+{{- if not (hasPrefix "https://" .Values.config.apiUrl) -}}
+{{- fail "config.apiUrl must start with https://" -}}
+{{- end -}}

@@ -1,0 +1,139 @@
+# ShawSec Kubernetes agent.
+# Install with the command ShawSec shows when you add a cluster:
+#   helm install shawsec-agent oci://ghcr.io/shawsec/charts/kubernetes-agent -n shawsec --create-namespace --set config.token=…
+
+config:
+  # The cluster's token from ShawSec (Assets > Kubernetes > Add cluster). Kept in a Secret this chart creates.
+  token: ""
+  # Or a Secret you manage (External Secrets, Sealed Secrets, Vault…) holding the token under the key "token".
+  existingSecret: ""
+  apiUrl: https://api.shawsec.ai
+  # Outbound HTTPS proxy, if the cluster reaches the internet through one.
+  proxy:
+    httpsProxy: ""
+    noProxy: ""
+
+# Let ShawSec move the agent to new releases (only of image.repository, only by digest). Turn off if you manage
+# versions yourself (GitOps): then upgrade with helm upgrade.
+autoUpdate:
+  enabled: true
+
+# Make the SBOM of each image the cluster runs inside the cluster, so ShawSec scans private images without
+# registry credentials. For each new image digest the agent runs one short Job in the namespace of a pod that runs
+# it, on that pod's node, with that pod's imagePullSecrets: the image's command is replaced by syft (from the agent's
+# image), which lists its packages; the agent reads the Job's log and deletes it. The Job mounts nothing from the
+# node, gets no service account token, drops every capability and has a read-only root filesystem.
+# This lets the agent create and delete Jobs and read pod logs in every namespace. Turn off to keep the agent
+# read-only: ShawSec then pulls the images it can (public ones, and registries connected in ShawSec).
+sbom:
+  enabled: true
+  timeoutSeconds: 900
+
+# Node checks (opt-in): the CIS Kubernetes Benchmark on each node, with kube-bench (pinned by digest), shortly after
+# the agent starts, then daily, and when you ask in ShawSec. For each node the agent runs one short Job in its own
+# namespace, on that node: it reads the components' settings from their processes (hostPID) and the files it checks
+# from read-only mounts of the node's /etc, /var/lib and /usr/bin (never made when missing), with no service account
+# token, no network (when networkPolicy.enabled), no privileges and one capability, DAC_READ_SEARCH, to read those
+# files. The agent reads the Job's log and deletes it. These results fill in the node and control-plane controls of
+# the cluster's Compliance tab. The agent's namespace must allow such pods (Pod Security "privileged", as Falco
+# needs too). At most maxNodes nodes are checked in a run, control-plane nodes first.
+benchmarks:
+  enabled: false
+  image: docker.io/aquasec/kube-bench:v0.17.0@sha256:6ec44f70a156bc2b622a421c6848b280bfd514fd28ae198d8e78ea1c943984ea
+  timeoutSeconds: 300
+
+# Runtime detection (opt-in): Falco as a DaemonSet on every node (modern eBPF, no kernel module). The agent reads its
+# alerts from the Falco pods' logs and sends them to ShawSec, where they show on the cluster's Runtime tab; muting a
+# rule or adding an exception is done in ShawSec and changes nothing in the cluster. Already run Falco? Leave this off
+# and set runtime.existingFalco to its namespace and pod label: the agent then reads that Falco's alerts.
+runtime:
+  enabled: false
+  existingFalco:
+    namespace: ""
+    selector: app.kubernetes.io/name=falco
+  pollSeconds: 15
+
+# Falco's own settings (the falco chart's values): https://github.com/falcosecurity/charts
+falco:
+  tty: false
+  driver:
+    kind: modern_ebpf
+  falco:
+    json_output: true
+    json_include_output_property: true
+    json_include_tags_property: true
+    priority: notice
+  podLabels:
+    app.kubernetes.io/part-of: shawsec
+  # Exceptions for what container runtimes do themselves, which Falco's default rules report: runc re-runs itself
+  # from memory (memfd) on every container start, a guard against CVE-2019-5736.
+  customRules:
+    shawsec-exceptions.yaml: |-
+      - rule: Fileless execution via memfd_create
+        exceptions:
+          - name: container_runtime_reexec
+            fields: [proc.exepath]
+            comps: [startswith]
+            values:
+              - [memfd:runc]
+              - [memfd:crun]
+        override:
+          exceptions: append
+
+# Admission policies (opt-in): Kyverno with the Pod Security Standards policies, all in Audit mode (they report,
+# never block). ShawSec shows the results on the cluster's Policies tab; switching a policy to Enforce is your choice.
+# Already run Kyverno? Leave this off: the agent reads the policy reports any Kyverno writes.
+policies:
+  enabled: false
+  # baseline or restricted: which Pod Security Standards policies the agent applies (always in Audit mode at first)
+  podSecurityStandard: baseline
+
+# Kyverno's settings (the kyverno chart's values): https://github.com/kyverno/kyverno/tree/main/charts/kyverno
+kyverno:
+  admissionController:
+    replicas: 1
+  features:
+    # If Kyverno is down, Kubernetes admits what it would have checked, rather than refusing every change in the
+    # cluster. Turn it off (and run 3 admission replicas) once you enforce policies and want them to hold even then.
+    forceFailurePolicyIgnore:
+      enabled: true
+
+image:
+  repository: ghcr.io/shawsec/kubernetes-agent
+  tag: ""        # defaults to the chart's appVersion
+  digest: ""     # sha256:…; wins over tag
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 64Mi
+  limits:
+    memory: 512Mi
+
+# Deny traffic into the agent's pod (it serves nothing; its health probe comes from the kubelet).
+networkPolicy:
+  enabled: true
+  # Also limit traffic out of it; set egress.rules to what your cluster needs (DNS, the API server, ShawSec, a proxy).
+  egress:
+    enabled: false
+    rules: []
+
+logLevel: info   # info or debug
+
+serviceAccount:
+  annotations: {}
+
+podAnnotations: {}
+podLabels: {}
+priorityClassName: ""
+nodeSelector:
+  kubernetes.io/os: linux
+tolerations: []
+affinity: {}
+
+# For a private CA (a TLS-inspecting proxy): mount the bundle and point SSL_CERT_FILE at it.
+extraEnv: []
+extraVolumes: []
+extraVolumeMounts: []

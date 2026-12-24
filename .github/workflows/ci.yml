@@ -1,0 +1,19 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: kubernetes-agent
+        run: |
+          helm lint charts/kubernetes-agent --set config.token=shsk_lint
+          helm template t charts/kubernetes-agent --set config.token=shsk_lint > /dev/null
+          ! helm template t charts/kubernetes-agent 2>/dev/null   # no token: refused

@@ -1,0 +1,7 @@
+dist/
+*.kubeconfig
+.env
+.env.*
+.DS_Store
+.idea/
+.vscode/

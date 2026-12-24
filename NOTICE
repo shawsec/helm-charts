@@ -1,0 +1,8 @@
+ShawSec
+Copyright 2026 ShawSec
+
+This product includes software developed by ShawSec (https://shawsec.ai).
+
+The kubernetes-agent chart bundles, unmodified, the Falco chart 9.2.2 (https://github.com/falcosecurity/charts,
+Copyright The Falco Authors) and the Kyverno chart 3.10.0 (https://github.com/kyverno/kyverno, Copyright The Kyverno
+Authors), both licensed under the Apache License 2.0.

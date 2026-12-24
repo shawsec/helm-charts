@@ -1,0 +1,161 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "agent.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "agent.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate # one agent per cluster at a time
+  selector:
+    matchLabels:
+      {{- include "agent.selector" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "agent.selector" . | nindent 8 }}
+        {{- with .Values.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      annotations:
+        checksum/secret: {{ .Values.config.token | sha256sum | trunc 16 | quote }}
+        {{- with .Values.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      serviceAccountName: {{ include "agent.fullname" . }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.priorityClassName }}
+      priorityClassName: {{ . }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: agent
+          image: {{ include "agent.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          env:
+            - name: SHAWSEC_API_URL
+              value: {{ .Values.config.apiUrl | quote }}
+            - name: SHAWSEC_TOKEN_FILE
+              value: /etc/shawsec/token
+            - name: AUTO_UPDATE
+              value: {{ .Values.autoUpdate.enabled | quote }}
+            - name: AGENT_IMAGE
+              value: {{ include "agent.image" . | quote }}
+            - name: AGENT_IMAGE_REPOSITORY
+              value: {{ .Values.image.repository | quote }}
+            - name: AGENT_DEPLOYMENT
+              value: {{ include "agent.fullname" . }}
+            - name: AGENT_CONTAINER
+              value: agent
+            - name: AGENT_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            - name: POLICIES_ENABLED
+              value: {{ .Values.policies.enabled | quote }}
+            - name: POD_SECURITY_STANDARD
+              value: {{ .Values.policies.podSecurityStandard | quote }}
+            {{- if .Values.runtime.enabled }}
+            - name: RUNTIME_NAMESPACE
+              value: {{ .Release.Namespace | quote }}
+            - name: RUNTIME_SELECTOR
+              value: "app.kubernetes.io/name=falco,app.kubernetes.io/instance={{ .Release.Name }}"
+            {{- else if .Values.runtime.existingFalco.namespace }}
+            - name: RUNTIME_NAMESPACE
+              value: {{ .Values.runtime.existingFalco.namespace | quote }}
+            - name: RUNTIME_SELECTOR
+              value: {{ .Values.runtime.existingFalco.selector | quote }}
+            {{- end }}
+            - name: RUNTIME_POLL_SECONDS
+              value: {{ .Values.runtime.pollSeconds | quote }}
+            - name: SBOM_ENABLED
+              value: {{ .Values.sbom.enabled | quote }}
+            - name: SBOM_TIMEOUT_SECONDS
+              value: {{ .Values.sbom.timeoutSeconds | quote }}
+            - name: BENCHMARKS_ENABLED
+              value: {{ .Values.benchmarks.enabled | quote }}
+            {{- if .Values.benchmarks.enabled }}
+            - name: BENCHMARKS_IMAGE
+              value: {{ .Values.benchmarks.image | quote }}
+            - name: BENCHMARKS_TIMEOUT_SECONDS
+              value: {{ .Values.benchmarks.timeoutSeconds | quote }}
+            {{- end }}
+            - name: AGENT_IMAGE_PULL_POLICY
+              value: {{ .Values.image.pullPolicy | quote }}
+            - name: LOG_LEVEL
+              value: {{ .Values.logLevel | quote }}
+            - name: GOMEMLIMIT
+              valueFrom:
+                resourceFieldRef:
+                  resource: limits.memory
+            {{- with .Values.config.proxy.httpsProxy }}
+            - name: HTTPS_PROXY
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .Values.config.proxy.noProxy }}
+            - name: NO_PROXY
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .Values.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          ports:
+            - name: health
+              containerPort: 8080
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: health
+            periodSeconds: 60
+            failureThreshold: 3
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          volumeMounts:
+            - name: token
+              mountPath: /etc/shawsec
+              readOnly: true
+            {{- with .Values.extraVolumeMounts }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+      volumes:
+        - name: token
+          secret:
+            secretName: {{ include "agent.secretName" . }}
+            items:
+              - key: token
+                path: token
+        {{- with .Values.extraVolumes }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}

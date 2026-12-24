@@ -1,0 +1,25 @@
+apiVersion: v2
+name: kubernetes-agent
+description: ShawSec Kubernetes agent. Read-only and outbound only; sends a cleaned snapshot of the cluster to ShawSec for security checks and image scanning.
+type: application
+version: 0.3.1
+appVersion: "0.3.1"
+home: https://shawsec.ai
+sources:
+  - https://github.com/shawsec/helm-charts
+keywords: [security, kubernetes, posture, vulnerabilities, sbom]
+annotations:
+  licenses: Apache-2.0
+# The version is set when the agent is released. Optional parts, vendored in charts/ (helm dependency update refreshes them), each off until switched on:
+# runtime detection (Falco) with runtime.enabled; admission policies (Kyverno) with policies.enabled. The Pod
+# Security policies are in the agent, which applies them in Audit mode once Kyverno's policy types exist (Helm cannot
+# install a policy in the release that installs its type).
+dependencies:
+  - name: falco
+    version: 9.2.2
+    repository: https://falcosecurity.github.io/charts
+    condition: runtime.enabled
+  - name: kyverno
+    version: 3.10.0
+    repository: https://kyverno.github.io/kyverno/
+    condition: policies.enabled

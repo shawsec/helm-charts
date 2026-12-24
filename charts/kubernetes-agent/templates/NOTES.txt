@@ -1,0 +1,9 @@
+The ShawSec agent is starting in {{ .Release.Namespace }}. Within a minute the cluster shows as connected in
+ShawSec (Assets > Kubernetes), and its first results follow a few minutes later.
+
+  kubectl -n {{ .Release.Namespace }} logs deploy/{{ include "agent.fullname" . }}
+
+It reads the cluster without reading Secrets or ConfigMaps, and only calls out to {{ .Values.config.apiUrl }}.
+{{- if .Values.autoUpdate.enabled }}
+It updates itself to new releases; set autoUpdate.enabled=false to manage versions yourself.
+{{- end }}

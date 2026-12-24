@@ -1,0 +1,9 @@
+dependencies:
+- name: falco
+  repository: https://falcosecurity.github.io/charts
+  version: 9.2.2
+- name: kyverno
+  repository: https://kyverno.github.io/kyverno/
+  version: 3.10.0
+digest: sha256:6de961080f0a6a7fc994dc13c14037a15b50aaf87015e1d16a1f17db8a24369a
+generated: "2026-12-22T18:59:39.173308+02:00"

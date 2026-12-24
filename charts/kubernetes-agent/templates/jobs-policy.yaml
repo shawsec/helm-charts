@@ -1,0 +1,95 @@
+{{- if and (or .Values.sbom.enabled .Values.benchmarks.enabled) (.Capabilities.APIVersions.Has "admissionregistration.k8s.io/v1/ValidatingAdmissionPolicy") }}
+# The agent may create Jobs only for its own work, and only locked down: Kubernetes itself refuses any other Job from
+# the agent's service account, and any delete of a Job it did not make.
+# - SBOM scan Jobs (sbom.enabled): its tools only, no volume but the empty one, no host access, no service account
+#   token, no privileges, no environment from Secrets.
+# - node checks (benchmarks.enabled): in the agent's namespace only, the kube-bench image named in the chart running
+#   kube-bench only, the node's /etc, /var/lib and /usr/bin read-only, the host's processes visible but no host
+#   network, no token, no privileges and no capability but DAC_READ_SEARCH.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ include "agent.fullname" . }}-jobs
+  labels:
+    {{- include "agent.labels" . | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [batch]
+        apiVersions: ["*"]
+        operations: [CREATE, UPDATE, DELETE]
+        resources: [jobs]
+  matchConditions:
+    - name: the-agent
+      expression: request.userInfo.username == "system:serviceaccount:{{ .Release.Namespace }}:{{ include "agent.fullname" . }}"
+  variables:
+    - name: job
+      expression: "request.operation == 'DELETE' ? oldObject : object"
+    - name: pod
+      expression: "variables.job.spec.template.spec"
+    - name: all
+      expression: "variables.pod.containers + (has(variables.pod.initContainers) ? variables.pod.initContainers : [])"
+    - name: sbom
+      expression: "{{ .Values.sbom.enabled }} && has(variables.job.metadata.labels) && 'shawsec.ai/sbom' in variables.job.metadata.labels && variables.job.metadata.labels['shawsec.ai/sbom'] == 'true'"
+    - name: bench
+      expression: "{{ .Values.benchmarks.enabled }} && has(variables.job.metadata.labels) && 'shawsec.ai/benchmark' in variables.job.metadata.labels && variables.job.metadata.labels['shawsec.ai/benchmark'] == 'true'"
+  validations:
+    - expression: "request.operation != 'UPDATE'"
+      message: The agent does not change Jobs.
+    - expression: "variables.sbom || variables.bench"
+      message: The agent may only create and delete its own SBOM scan Jobs and node checks.
+    - expression: >-
+        !variables.sbom || request.operation == 'DELETE' || (
+        variables.pod.automountServiceAccountToken == false &&
+        !(has(variables.pod.hostNetwork) && variables.pod.hostNetwork) &&
+        !(has(variables.pod.hostPID) && variables.pod.hostPID) &&
+        !(has(variables.pod.hostIPC) && variables.pod.hostIPC) &&
+        !has(variables.pod.ephemeralContainers) &&
+        (!has(variables.pod.volumes) || variables.pod.volumes.all(v, has(v.emptyDir))) &&
+        variables.pod.containers.all(c, has(c.command) && size(c.command) > 0 && c.command[0] == '/shawsec/shawsec-agent') &&
+        has(variables.pod.initContainers) && variables.pod.initContainers.all(c,
+          c.image.startsWith('{{ .Values.image.repository }}@') || c.image.startsWith('{{ .Values.image.repository }}:')) &&
+        variables.all.all(c,
+          !has(c.envFrom) && (!has(c.env) || c.env.all(e, !has(e.valueFrom))) &&
+          !has(c.ports) &&
+          has(c.securityContext) &&
+          c.securityContext.allowPrivilegeEscalation == false &&
+          !(has(c.securityContext.privileged) && c.securityContext.privileged) &&
+          has(c.securityContext.capabilities) && !has(c.securityContext.capabilities.add) &&
+          c.securityContext.capabilities.drop == ['ALL'] &&
+          (!has(c.volumeMounts) || c.volumeMounts.all(m, m.name == 'shawsec'))))
+      message: The agent's scan Jobs run its tools only, with no host access, no token, no privileges and no Secrets.
+    - expression: >-
+        !variables.bench || (request.namespace == "{{ .Release.Namespace }}" && (request.operation == 'DELETE' || (
+        variables.pod.automountServiceAccountToken == false &&
+        !(has(variables.pod.hostNetwork) && variables.pod.hostNetwork) &&
+        !(has(variables.pod.hostIPC) && variables.pod.hostIPC) &&
+        !has(variables.pod.ephemeralContainers) && !has(variables.pod.initContainers) &&
+        size(variables.pod.containers) == 1 &&
+        has(variables.pod.volumes) && variables.pod.volumes.all(v, has(v.hostPath) &&
+          v.hostPath.path in ['/etc', '/var/lib', '/usr/bin'] && has(v.hostPath.type) && v.hostPath.type == 'Directory') &&
+        variables.pod.containers.all(c,
+          c.image == {{ .Values.benchmarks.image | quote }} &&
+          has(c.command) && size(c.command) == 7 && c.command[0] == 'kube-bench' && c.command[1] == 'run' &&
+          c.command[2] == '--json' && c.command[3] == '--benchmark' && c.command[4].matches('^[a-z0-9.-]+$') &&
+          c.command[5] == '--targets' && c.command[6] in ['node', 'master,controlplane,etcd,node'] &&
+          !has(c.args) && !has(c.envFrom) && (!has(c.env) || c.env.all(e, !has(e.valueFrom))) && !has(c.ports) &&
+          has(c.securityContext) && c.securityContext.allowPrivilegeEscalation == false &&
+          !(has(c.securityContext.privileged) && c.securityContext.privileged) &&
+          has(c.securityContext.readOnlyRootFilesystem) && c.securityContext.readOnlyRootFilesystem &&
+          has(c.securityContext.capabilities) && c.securityContext.capabilities.drop == ['ALL'] &&
+          (!has(c.securityContext.capabilities.add) || c.securityContext.capabilities.add == ['DAC_READ_SEARCH']) &&
+          has(c.volumeMounts) && c.volumeMounts.all(m, has(m.readOnly) && m.readOnly)))))
+      message: The agent's node checks run kube-bench only, in its namespace, reading the node read-only, with no token, no host network and no privileges.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ include "agent.fullname" . }}-jobs
+  labels:
+    {{- include "agent.labels" . | nindent 4 }}
+spec:
+  policyName: {{ include "agent.fullname" . }}-jobs
+  validationActions: [Deny]
+{{- end }}

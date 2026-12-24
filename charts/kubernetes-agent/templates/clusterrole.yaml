@@ -1,0 +1,67 @@
+# Read-only, and never Secrets or ConfigMaps: the agent cannot read them, so it cannot send them. With sbom.enabled
+# it may also create and delete Jobs (the scan Jobs) and read pod logs (their output).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ include "agent.fullname" . }}
+  labels:
+    {{- include "agent.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: [namespaces, nodes, pods, services, serviceaccounts, limitranges, resourcequotas]
+    verbs: [get, list]
+  - apiGroups: [apps]
+    resources: [deployments, statefulsets, daemonsets, replicasets]
+    verbs: [get, list]
+  - apiGroups: [batch]
+    resources: [jobs, cronjobs]
+    verbs: [get, list]
+  - apiGroups: [rbac.authorization.k8s.io]
+    resources: [roles, rolebindings, clusterroles, clusterrolebindings]
+    verbs: [get, list]
+  - apiGroups: [networking.k8s.io]
+    resources: [networkpolicies, ingresses]
+    verbs: [get, list]
+  - apiGroups: [admissionregistration.k8s.io]
+    resources: [validatingwebhookconfigurations, mutatingwebhookconfigurations]
+    verbs: [get, list]
+  # Kyverno's policies and their results (policy reports), when Kyverno runs
+  - apiGroups: [policies.kyverno.io, kyverno.io, wgpolicyk8s.io]
+    resources: [validatingpolicies, clusterpolicies, policyreports, clusterpolicyreports]
+    verbs: [get, list]
+  {{- if .Values.policies.enabled }}
+  # policies.enabled: ShawSec's Pod Security policies (the admission policy holds the agent to its own)
+  - apiGroups: [policies.kyverno.io]
+    resources: [validatingpolicies]
+    verbs: [create, patch]
+  {{- end }}
+  {{- if or .Values.runtime.enabled .Values.runtime.existingFalco.namespace }}
+  # runtime: Falco's alerts, from its pods' logs
+  - apiGroups: [""]
+    resources: [pods/log]
+    verbs: [get]
+  {{- end }}
+  {{- if .Values.sbom.enabled }}
+  # sbom.enabled: the scan Jobs that make the SBOMs of the images the cluster runs, and their logs
+  - apiGroups: [batch]
+    resources: [jobs]
+    verbs: [create, delete]
+  - apiGroups: [""]
+    resources: [pods/log]
+    verbs: [get]
+  {{- end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ include "agent.fullname" . }}
+  labels:
+    {{- include "agent.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ include "agent.fullname" . }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "agent.fullname" . }}
+    namespace: {{ .Release.Namespace }}
