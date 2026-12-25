@@ -16,6 +16,10 @@ helm install shawsec-agent oci://ghcr.io/shawsec/charts/kubernetes-agent \
 
 The cluster shows as connected within a minute. The first results arrive a few minutes later.
 
+Each cluster needs its own token. ShawSec locks a token to the first cluster whose agent connects with it (by the
+UID of its `kube-system` namespace) and refuses any other cluster. To move the agent to another cluster, make a new
+token in ShawSec (the cluster's **Settings > Agent token**).
+
 Uninstall with `helm uninstall shawsec-agent -n shawsec`, then remove the cluster in ShawSec.
 
 ## What it can see and send
